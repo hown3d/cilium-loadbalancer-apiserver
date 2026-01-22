@@ -50,8 +50,9 @@ kubectl get leases -n kube-system cilium-l2announce-kube-system-kubernetes-api-e
 In a separate terminal, start a container in the kind network that continuous curl to the VIP:
 
 ```bash
-docker run -ti --network kind nicolaka/netshoot:v0.12
-watch -n1 "ip neigh; curl -k https://172.18.0.200:443/healthz"
+docker run -ti --network kind nicolaka/netshoot
+# in container
+watch -n1 "ip neigh; curl -k --retry 5 https://172.18.0.200:443/healthz"
 
 ```
 
@@ -76,7 +77,7 @@ To verify that Cilium is correctly broadcasting the MAC address changes, you can
 Run a temporary container on the same network as your Kind cluster:
 
 ```bash
-docker run --rm -it --net=kind nicolaka/netshoot tcpdump -i eth0 arp
+docker run --rm -it --net=kind nicolaka/netshoo tcpdump -i eth0 arp host 172.18.0.200
 
 ```
 

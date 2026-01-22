@@ -34,6 +34,39 @@ metadata:
   namespace: kube-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: endpointslice-controller
+  namespace: default
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - endpointslices
+  resourceNames:
+    - kubernetes
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: endpointslice-controller
+rules:
+- apiGroups:
+  - "discovery"
+  resources:
+  - endpointslices
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+---
+apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
   name: endpointslice-controller
@@ -47,26 +80,15 @@ subjects:
   namespace: kube-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
+kind: RoleBinding
 metadata:
   name: endpointslice-controller
-rules:
-- apiGroups:
-  - ""
-  resources:
-  - nodes
-  - pods
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
-  - "discovery"
-  resources:
-  - endpointslices
-  verbs:
-  - get
-  - list
-  - watch
-  - create
-  - update
+  namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: endpointslice-controller
+subjects:
+- kind: ServiceAccount
+  name: endpointslice-controller
+  namespace: kube-system

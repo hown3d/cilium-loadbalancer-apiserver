@@ -9,8 +9,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -18,7 +16,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
-	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -55,33 +52,14 @@ func (r *reconciler) AddToManager(mgr manager.Manager) error {
 	if r.c == nil {
 		r.c = mgr.GetClient()
 	}
-	apiserverPodPredicate, err := apiserverPodCreatedPredicate()
-	if err != nil {
-		return err
-	}
 	return builder.
 		ControllerManagedBy(mgr).
 		Named("apiserver").
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: 1,
 		}).
-		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(mapPodToNode()), builder.WithPredicates(apiserverPodPredicate)).
-		For(&corev1.Node{}, builder.WithPredicates(nodeAddressChangedPredicate())).
+		For(&discoveryv1.EndpointSlice{}, builder.WithPredicates(apiserverEndpointSlicePredicate())).
 		Complete(r)
-}
-
-func mapPodToNode() handler.MapFunc {
-	return func(_ context.Context, obj client.Object) []reconcile.Request {
-		pod, ok := obj.(*corev1.Pod)
-		if !ok {
-			return []reconcile.Request{}
-		}
-		return []reconcile.Request{{
-			NamespacedName: types.NamespacedName{
-				Name: pod.Spec.NodeName,
-			},
-		}}
-	}
 }
 
 // Reconcile implements reconcile.TypedReconciler.
@@ -89,24 +67,14 @@ func (r *reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	log := logf.FromContext(ctx)
 	log.V(1).Info("reconcile")
 
-	node := &corev1.Node{}
-	if err := r.c.Get(ctx, req.NamespacedName, node); err != nil {
+	es := &discoveryv1.EndpointSlice{}
+	if err := r.c.Get(ctx, req.NamespacedName, es); err != nil {
 		return reconcile.Result{}, err
 	}
 
-	nodeInternalAddress := internalIP(node)
-	if nodeInternalAddress == "" {
-		return reconcile.Result{}, fmt.Errorf("internal IP of node %s not found", node.Name)
-	}
-
-	endpointSlice := apiserverEndpointSlice()
-	// TODO: handle node gone
-	opRes, err := controllerutil.CreateOrUpdate(ctx, r.c, endpointSlice, func() error {
-		for i, endpoint := range endpointSlice.Endpoints {
-			if !slices.Contains(endpoint.Addresses, nodeInternalAddress) {
-				endpointSlice.Endpoints[i].Addresses = append(endpointSlice.Endpoints[i].Addresses, nodeInternalAddress)
-			}
-		}
+	externalAPIServerEndpointSlice := apiserverEndpointSlice()
+	opRes, err := controllerutil.CreateOrUpdate(ctx, r.c, externalAPIServerEndpointSlice, func() error {
+		externalAPIServerEndpointSlice.Endpoints = es.Endpoints
 		return nil
 	})
 	if err != nil {
@@ -137,38 +105,17 @@ func apiserverEndpointSlice() *discoveryv1.EndpointSlice {
 	}
 }
 
-func nodeAddressChangedPredicate() predicate.Funcs {
+func apiserverEndpointSlicePredicate() predicate.Funcs {
 	return predicate.Funcs{
 		UpdateFunc: func(e event.TypedUpdateEvent[client.Object]) bool {
-			oldNode := e.ObjectOld.(*corev1.Node)
-			newNode := e.ObjectNew.(*corev1.Node)
-			return internalIP(oldNode) != internalIP(newNode)
-		},
-		GenericFunc: func(event.TypedGenericEvent[client.Object]) bool {
-			return false
-		},
-		CreateFunc: func(event.TypedCreateEvent[client.Object]) bool {
-			return true
-		},
-		DeleteFunc: func(event.TypedDeleteEvent[client.Object]) bool {
-			return false
-		},
-	}
-}
-
-func apiserverPodCreatedPredicate() (predicate.Funcs, error) {
-	selector, err := metav1.LabelSelectorAsSelector(&metav1.LabelSelector{
-		MatchLabels: map[string]string{
-			"component": "kube-apiserver",
-			"tier":      "control-plane",
-		},
-	})
-	if err != nil {
-		return predicate.Funcs{}, err
-	}
-	return predicate.Funcs{
-		UpdateFunc: func(e event.TypedUpdateEvent[client.Object]) bool {
-			return false
+			if !isKubernetesEndpointSlice(e.ObjectNew) {
+				return false
+			}
+			oldEdpointSlice := e.ObjectOld.(*discoveryv1.EndpointSlice)
+			newEndpointSlice := e.ObjectNew.(*discoveryv1.EndpointSlice)
+			return !slices.EqualFunc(oldEdpointSlice.Endpoints, newEndpointSlice.Endpoints, func(e1 discoveryv1.Endpoint, e2 discoveryv1.Endpoint) bool {
+				return slices.Equal(e1.Addresses, e2.Addresses)
+			})
 		},
 		GenericFunc: func(event.TypedGenericEvent[client.Object]) bool {
 			return false
@@ -177,21 +124,11 @@ func apiserverPodCreatedPredicate() (predicate.Funcs, error) {
 			return false
 		},
 		CreateFunc: func(e event.TypedCreateEvent[client.Object]) bool {
-			pod, ok := e.Object.(*corev1.Pod)
-			if !ok {
-				return false
-			}
-			return selector.Matches(labels.Set(pod.GetLabels()))
+			return isKubernetesEndpointSlice(e.Object)
 		},
-	}, nil
+	}
 }
 
-func internalIP(node *corev1.Node) string {
-	var ip string
-	for _, addr := range node.Status.Addresses {
-		if addr.Type == corev1.NodeInternalIP {
-			ip = addr.Address
-		}
-	}
-	return ip
+func isKubernetesEndpointSlice(obj client.Object) bool {
+	return obj.GetName() == "kubernetes" && obj.GetNamespace() == "default"
 }
