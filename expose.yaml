@@ -1,0 +1,27 @@
+apiVersion: cilium.io/v2
+kind: CiliumLoadBalancerIPPool
+metadata:
+  name: kubernetes-api-external
+spec:
+  blocks:
+    # this should be the IP of the port bind to the floating ip
+    - cidr: "172.18.0.200/32"
+  serviceSelector:
+    matchLabels:
+      cilium.io/apiserver: "true"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kubernetes-api-external
+  namespace: kube-system
+  labels:
+    cilium.io/apiserver: "true"
+spec:
+  type: LoadBalancer
+  ports:
+    - name: https
+      protocol: TCP
+      port: 443
+      targetPort: 6443
+

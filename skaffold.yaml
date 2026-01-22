@@ -1,0 +1,16 @@
+apiVersion: skaffold/v4beta13
+kind: Config
+metadata:
+  name: cilium-loadbalancer-apiserver
+build:
+  local:
+    push: false
+  artifacts:
+    - image: endpointslice-controller
+      context: endpoint-controller
+      ko: {}
+manifests:
+  rawYaml:
+    - announcement-policy.yaml
+    - expose.yaml
+    - endpoint-controller/deploy/deployment.yaml
