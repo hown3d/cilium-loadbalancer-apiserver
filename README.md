@@ -24,6 +24,14 @@ kind create cluster --config kind.yaml
 ```
 
 ```bash
+# install cilium
+helm upgrade --install cilium cilium/cilium  \
+         --namespace kube-system \
+         --values helm/values.yaml \
+         --values helm/kind-values.yaml
+```
+
+```bash
 kubectl apply -f expose.yaml 
 kubectl apply -f announcement-policy.yaml
 ```
@@ -87,3 +95,7 @@ When a failover occurs, you will see an ARP "Reply" or "Announcement" where the 
 > `REPLY 172.18.0.200 is-at 02:42:ac:12:00:03` (New Leader)
 
 ---
+
+## Deploying in the cloud
+
+* [STACKIT](/docs/cloud.md)

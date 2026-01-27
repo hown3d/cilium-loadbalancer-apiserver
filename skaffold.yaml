@@ -3,10 +3,8 @@ kind: Config
 metadata:
   name: cilium-loadbalancer-apiserver
 build:
-  local:
-    push: false
   artifacts:
-    - image: endpointslice-controller
+    - image: ttl.sh/endpointslice-controller
       context: endpoint-controller
       ko: {}
 manifests:

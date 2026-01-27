@@ -5,7 +5,7 @@ metadata:
 spec:
   blocks:
     # this should be the IP of the port bind to the floating ip
-    - cidr: "172.18.0.200/32"
+    - cidr: "10.0.0.80/32"
   serviceSelector:
     matchLabels:
       cilium.io/apiserver: "true"

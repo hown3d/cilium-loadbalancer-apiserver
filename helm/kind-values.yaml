@@ -1,0 +1,6 @@
+ipv4NativeRoutingCIDR: "10.244.0.0/16"
+k8s:
+  apiServerURLs: >
+    https://cilium-lb-apiserver-control-plane:6443
+    https://cilium-lb-apiserver-control-plane-1:6443
+    https://cilium-lb-apiserver-control-plane-2:6443
