@@ -72,6 +72,42 @@ func (r *reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		return reconcile.Result{}, err
 	}
 
+	selector, err := metav1.LabelSelectorAsSelector(&metav1.LabelSelector{
+		MatchExpressions: []metav1.LabelSelectorRequirement{
+			{
+				Key:      "node-role.kubernetes.io/control-plane",
+				Operator: metav1.LabelSelectorOpExists,
+				Values:   []string{},
+			},
+		},
+	})
+	if err != nil {
+		return reconcile.Result{}, fmt.Errorf("building control plane selector: %w", err)
+	}
+	nodes := &corev1.NodeList{}
+	if err := r.c.List(ctx, nodes, client.MatchingLabelsSelector{selector}); err != nil {
+		return reconcile.Result{}, err
+	}
+
+	nodeIPMap := make(map[string]string, len(nodes.Items))
+	for _, node := range nodes.Items {
+		ip := findNodeInternalIP(&node)
+		if ip == nil {
+			continue
+		}
+		nodeIPMap[*ip] = node.Name
+	}
+
+	for i, ep := range es.Endpoints {
+		for _, address := range ep.Addresses {
+			nodeName, ok := nodeIPMap[address]
+			if !ok {
+				continue
+			}
+			es.Endpoints[i].NodeName = &nodeName
+		}
+	}
+
 	externalAPIServerEndpointSlice := apiserverEndpointSlice()
 	opRes, err := controllerutil.CreateOrUpdate(ctx, r.c, externalAPIServerEndpointSlice, func() error {
 		externalAPIServerEndpointSlice.Endpoints = es.Endpoints
@@ -131,4 +167,15 @@ func apiserverEndpointSlicePredicate() predicate.Funcs {
 
 func isKubernetesEndpointSlice(obj client.Object) bool {
 	return obj.GetName() == "kubernetes" && obj.GetNamespace() == "default"
+}
+
+func findNodeInternalIP(node *corev1.Node) *string {
+	idx := slices.IndexFunc(node.Status.Addresses, func(address corev1.NodeAddress) bool {
+		return address.Type == corev1.NodeInternalIP
+	})
+	if idx == -1 {
+		return nil
+	}
+	address := node.Status.Addresses[idx]
+	return &address.Address
 }
